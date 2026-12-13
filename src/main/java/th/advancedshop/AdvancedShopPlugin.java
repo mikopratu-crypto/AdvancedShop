@@ -68,7 +68,7 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
             String path = "items." + key;
             String category = categoryOf(material);
             double buy = defaultBuyPrice(material, category);
-            double sell = roundMoney(buy * (category.equals("ores") ? 0.15 : 0.30));
+            double sell = roundMoney(buy * defaultSellRate(material, category));
             getConfig().addDefault(path + ".material", material.name());
             getConfig().addDefault(path + ".category", category);
             getConfig().addDefault(path + ".buy", buy);
@@ -96,6 +96,8 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
     }
     private double defaultBuyPrice(Material m, String category) {
         String n = m.name();
+        double special = specialItemPrice(n);
+        if (special > 0) return special;
         double price;
         if (category.equals("ores")) {
             if (n.contains("NETHERITE") || n.contains("ANCIENT_DEBRIS")) price = 12000;
@@ -114,18 +116,79 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
             else if (n.endsWith("_ORE")) price *= 1.25;
         } else if (category.equals("tools") || category.equals("weapons") || category.equals("armor")) {
             if (n.startsWith("NETHERITE") || n.contains("NETHERITE_")) price = 15000;
-            else if (n.startsWith("DIAMOND") || n.contains("DIAMOND_")) price = 3000;
-            else if (n.startsWith("IRON") || n.contains("IRON_")) price = 450;
-            else if (n.startsWith("GOLDEN") || n.contains("GOLDEN_")) price = 300;
-            else if (n.startsWith("STONE") || n.contains("STONE_")) price = 120;
+            else if (n.startsWith("DIAMOND") || n.contains("DIAMOND_")) price = 4000;
+            else if (n.startsWith("IRON") || n.contains("IRON_")) price = 650;
+            else if (n.startsWith("GOLDEN") || n.contains("GOLDEN_")) price = 500;
+            else if (n.startsWith("CHAINMAIL")) price = 800;
+            else if (n.startsWith("LEATHER") || n.equals("ELYTRA")) price = 220;
+            else if (n.startsWith("STONE") || n.contains("STONE_")) price = 180;
+            else if (n.startsWith("WOODEN") || n.startsWith("TURTLE")) price = 100;
+            else if (n.equals("BOW") || n.equals("CROSSBOW")) price = 500;
+            else price = 250;
+        } else if (category.equals("food")) {
+            if (n.contains("GOLDEN_CARROT")) price = 90;
+            else if (n.contains("COOKED") || n.contains("ROASTED")) price = 20;
+            else if (n.contains("STEAK") || n.contains("PORKCHOP")) price = 25;
+            else if (n.contains("HONEY_BOTTLE") || n.contains("SUSPICIOUS_STEW")) price = 45;
+            else if (n.contains("BREAD") || n.contains("BAKED_POTATO")) price = 12;
+            else price = 7;
+        } else if (category.equals("brewing")) {
+            if (n.contains("BLAZE_ROD") || n.contains("BLAZE_POWDER")) price = 180;
+            else if (n.contains("GHAST_TEAR") || n.contains("MAGMA_CREAM")) price = 350;
+            else if (n.contains("POTION") || n.contains("TIPPED_ARROW")) price = 180;
+            else if (n.contains("NETHER_WART")) price = 35;
             else price = 60;
-        } else if (category.equals("food")) price = 15;
-        else if (category.equals("brewing")) price = 100;
-        else if (category.equals("redstone")) price = 35;
-        else if (category.equals("farming")) price = 12;
-        else if (m.isBlock()) price = 8;
-        else price = 20;
+        } else if (category.equals("redstone")) {
+            if (n.contains("HOPPER")) price = 350;
+            else if (n.contains("PISTON")) price = 180;
+            else if (n.contains("OBSERVER") || n.contains("COMPARATOR") || n.contains("REPEATER")) price = 120;
+            else if (n.contains("TNT")) price = 250;
+            else if (n.contains("REDSTONE")) price = 25;
+            else price = 65;
+        } else if (category.equals("farming")) {
+            if (n.contains("SEEDS") || n.contains("SAPLING")) price = 3;
+            else if (n.contains("WHEAT") || n.contains("CARROT") || n.contains("POTATO")) price = 8;
+            else if (n.contains("PUMPKIN") || n.contains("MELON")) price = 12;
+            else if (n.contains("BONE_MEAL")) price = 10;
+            else price = 5;
+        } else if (category.equals("blocks")) {
+            if (n.equals("OBSIDIAN")) price = 250;
+            else if (n.equals("CRYING_OBSIDIAN")) price = 600;
+            else if (n.equals("SPONGE") || n.equals("WET_SPONGE")) price = 800;
+            else if (n.contains("_LOG") || n.endsWith("_STEM") || n.equals("BAMBOO_BLOCK")) price = 18;
+            else if (n.endsWith("_PLANKS")) price = 9;
+            else if (n.contains("GLASS")) price = 6;
+            else if (Set.of("DIRT", "GRASS_BLOCK", "COARSE_DIRT", "ROOTED_DIRT", "SAND", "RED_SAND", "GRAVEL", "STONE", "COBBLESTONE", "DEEPSLATE", "COBBLED_DEEPSLATE", "NETHERRACK").contains(n)) price = 3;
+            else if (n.contains("BRICKS") || n.contains("TERRACOTTA")) price = 24;
+            else price = 10;
+        } else price = 20;
         return roundMoney(price);
+    }
+    private double specialItemPrice(String n) {
+        return switch (n) {
+            case "NETHER_STAR" -> 50000;
+            case "DRAGON_EGG" -> 100000;
+            case "BEACON" -> 60000;
+            case "TOTEM_OF_UNDYING" -> 30000;
+            case "ELYTRA" -> 25000;
+            case "ENCHANTED_GOLDEN_APPLE" -> 30000;
+            case "GOLDEN_APPLE" -> 1200;
+            case "SHULKER_SHELL" -> 4000;
+            case "SHULKER_BOX" -> 5000;
+            case "HEART_OF_THE_SEA", "CONDUIT" -> 8000;
+            case "END_CRYSTAL" -> 2500;
+            case "WITHER_SKELETON_SKULL", "DRAGON_HEAD" -> 8000;
+            case "TRIDENT" -> 10000;
+            case "MACE" -> 15000;
+            case "ENCHANTED_BOOK" -> 2500;
+            default -> 0;
+        };
+    }
+    private double defaultSellRate(Material m, String category) {
+        String n = m.name();
+        if (category.equals("ores")) return 0.15;
+        if (specialItemPrice(n) > 0) return 0.10;
+        return 0.30;
     }
     private double roundMoney(double value) { return value <= 0 ? 0 : Math.max(0.01, Math.round(value * 100.0) / 100.0); }
     private synchronized double balance(UUID id, String name) throws SQLException {
@@ -201,6 +264,7 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
         String sub=a[1].toLowerCase(Locale.ROOT);
         if(sub.equals("help")){sendAdminHelp(sender);return true;}
         if(sub.equals("reload")&&a.length==2){reloadConfig();generateMaterialDefaults();sender.sendMessage(color("&aShop config reloaded."));return true;}
+        if(sub.equals("reprice")&&a.length==2){int updated=0;double max=getConfig().getDouble("settings.max-balance",1_000_000_000d);for(String id:getConfig().getConfigurationSection("items").getKeys(false)){String path="items."+id;Material material=Material.matchMaterial(getConfig().getString(path+".material",""));if(material==null)continue;String category=getConfig().getString(path+".category",categoryOf(material));int bundle=Math.max(1,Math.min(64,getConfig().getInt(path+".amount",1)));double buy=roundMoney(defaultBuyPrice(material,category)*bundle);if(buy>max)buy=max;double sell=roundMoney(buy*defaultSellRate(material,category));getConfig().set(path+".buy",buy);getConfig().set(path+".sell",sell);updated++;}saveConfig();sender.sendMessage(color("&aRepriced "+updated+" listings. Custom prices were reset to the recommended defaults; bundle sizes and hidden listings were kept."));return true;}
         if(sub.equals("price")){
             if(a.length<5||a.length>6){sender.sendMessage(color("&e/shop admin price <id> <buy> <sell> [amount]"));return true;}
             if(!a[2].matches("[a-zA-Z0-9_-]{1,48}")){sender.sendMessage(color("&cInvalid listing id."));return true;}String path="items."+a[2].toLowerCase(Locale.ROOT);if(!getConfig().isConfigurationSection(path)){sender.sendMessage(color("&cListing not found: "+a[2]));return true;}
@@ -235,6 +299,7 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
         sender.sendMessage(color("&e/shop admin hand <category> <buy> <sell> [amount] &7- add held material"));
         sender.sendMessage(color("&e/shop admin add <id> <material> <category> <buy> <sell> [amount]"));
         sender.sendMessage(color("&e/shop admin price <id> <buy> <sell> [amount] &7- edit listing"));
+        sender.sendMessage(color("&e/shop admin reprice &7- reset all listings to recommended prices"));
         sender.sendMessage(color("&e/shop admin remove <id> &7- remove listing"));
         sender.sendMessage(color("&7Use -1 to disable buying or selling; prices must be above 0 and amount is 1–64."));
     }
