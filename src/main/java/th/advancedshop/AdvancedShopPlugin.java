@@ -34,6 +34,7 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         saveDefaultConfig(); saveResource("messages.yml", false);
+        generateMaterialDefaults();
         actionKey = new NamespacedKey(this, "action");
         try { openDatabase(); } catch (Exception ex) { getLogger().severe("Could not open SQLite: " + ex.getMessage()); getServer().getPluginManager().disablePlugin(this); return; }
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -52,6 +53,80 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
             s.executeUpdate("CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER NOT NULL,player_uuid TEXT NOT NULL,player_name TEXT NOT NULL,type TEXT NOT NULL,amount REAL NOT NULL,detail TEXT NOT NULL)");
         }
     }
+    /** Adds a priced entry for every survival-relevant Paper item Material. Existing config values always win. */
+    private void generateMaterialDefaults() {
+        Set<Material> unavailable = EnumSet.of(Material.BARRIER, Material.BEDROCK, Material.COMMAND_BLOCK,
+                Material.CHAIN_COMMAND_BLOCK, Material.REPEATING_COMMAND_BLOCK, Material.COMMAND_BLOCK_MINECART,
+                Material.STRUCTURE_BLOCK, Material.STRUCTURE_VOID, Material.JIGSAW, Material.DEBUG_STICK,
+                Material.KNOWLEDGE_BOOK, Material.LIGHT, Material.SPAWNER, Material.END_PORTAL_FRAME,
+                Material.REINFORCED_DEEPSLATE, Material.BUDDING_AMETHYST);
+        for (Material material : Material.values()) {
+            if (!material.isItem() || material.isAir() || unavailable.contains(material)) continue;
+            String key = material.name().toLowerCase(Locale.ROOT);
+            if (key.endsWith("_spawn_egg") || key.equals("knowledge_book")) continue;
+            String path = "items." + key;
+            String category = categoryOf(material);
+            double buy = defaultBuyPrice(material, category);
+            double sell = roundMoney(buy * (category.equals("ores") ? 0.15 : 0.30));
+            getConfig().addDefault(path + ".material", material.name());
+            getConfig().addDefault(path + ".category", category);
+            getConfig().addDefault(path + ".buy", buy);
+            getConfig().addDefault(path + ".sell", sell);
+            getConfig().addDefault(path + ".amount", 1);
+            getConfig().addDefault(path + ".name", "&f" + material.name().replace('_', ' '));
+        }
+        getConfig().options().copyDefaults(true);
+    }
+    private String categoryOf(Material m) {
+        String n = m.name();
+        if (n.endsWith("_SWORD") || n.endsWith("_BOW") || n.endsWith("_CROSSBOW") || n.equals("TRIDENT") || n.equals("MACE") || n.equals("ARROW") || n.endsWith("_ARROW")) return "weapons";
+        if (n.endsWith("_HELMET") || n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS") || n.endsWith("_BOOTS") || n.equals("ELYTRA") || n.equals("SHIELD") || n.equals("TURTLE_SCUTE")) return "armor";
+        if (n.endsWith("_PICKAXE") || n.endsWith("_AXE") || n.endsWith("_SHOVEL") || n.endsWith("_HOE") || n.equals("SHEARS") || n.equals("FISHING_ROD") || n.equals("FLINT_AND_STEEL") || n.equals("BRUSH") || n.equals("COMPASS") || n.equals("CLOCK") || n.equals("SPYGLASS")) return "tools";
+        if (m.isEdible()) return "food";
+        if (n.contains("POTION") || n.contains("BREWING") || n.contains("BLAZE_POWDER") || n.contains("GHAST_TEAR") || n.contains("FERMENTED_SPIDER_EYE") || n.contains("NETHER_WART") || n.contains("CAULDRON")) return "brewing";
+        if (n.contains("REDSTONE") || n.contains("REPEATER") || n.contains("COMPARATOR") || n.contains("PISTON") || n.contains("OBSERVER") || n.contains("HOPPER") || n.contains("DISPENSER") || n.contains("DROPPER") || n.contains("LEVER") || n.contains("BUTTON") || n.contains("PRESSURE_PLATE") || n.contains("RAIL") || n.contains("TRIPWIRE") || n.equals("TNT") || n.contains("SCULK_SENSOR")) return "redstone";
+        if (n.contains("SEEDS") || n.endsWith("_SAPLING") || n.contains("CROP") || n.contains("BONE_MEAL") || n.equals("WHEAT") || n.equals("SUGAR_CANE") || n.equals("BAMBOO") || n.equals("CACTUS") || n.equals("PUMPKIN") || n.equals("MELON")) return "farming";
+        if (isOreOrMineral(n)) return "ores";
+        if (m.isBlock()) return "blocks";
+        return "misc";
+    }
+    private boolean isOreOrMineral(String n) {
+        return n.contains("_ORE") || n.contains("RAW_") || n.contains("DIAMOND") || n.contains("EMERALD") || n.contains("NETHERITE") || n.contains("ANCIENT_DEBRIS") || n.contains("IRON_INGOT") || n.contains("GOLD_INGOT") || n.contains("COPPER_INGOT") || n.contains("INGOT") || n.contains("COAL") || n.contains("LAPIS") || n.contains("QUARTZ") || n.contains("AMETHYST") || n.contains("NUGGET");
+    }
+    private double defaultBuyPrice(Material m, String category) {
+        String n = m.name();
+        double price;
+        if (category.equals("ores")) {
+            if (n.contains("NETHERITE") || n.contains("ANCIENT_DEBRIS")) price = 12000;
+            else if (n.contains("DIAMOND")) price = 1500;
+            else if (n.contains("EMERALD")) price = 900;
+            else if (n.contains("GOLD")) price = 180;
+            else if (n.contains("IRON")) price = 120;
+            else if (n.contains("COPPER")) price = 45;
+            else if (n.contains("LAPIS")) price = 70;
+            else if (n.contains("REDSTONE")) price = 50;
+            else if (n.contains("COAL")) price = 55;
+            else if (n.contains("QUARTZ")) price = 130;
+            else if (n.contains("AMETHYST")) price = 90;
+            else price = 65;
+            if (n.endsWith("_BLOCK")) price *= 9;
+            else if (n.endsWith("_ORE")) price *= 1.25;
+        } else if (category.equals("tools") || category.equals("weapons") || category.equals("armor")) {
+            if (n.startsWith("NETHERITE") || n.contains("NETHERITE_")) price = 15000;
+            else if (n.startsWith("DIAMOND") || n.contains("DIAMOND_")) price = 3000;
+            else if (n.startsWith("IRON") || n.contains("IRON_")) price = 450;
+            else if (n.startsWith("GOLDEN") || n.contains("GOLDEN_")) price = 300;
+            else if (n.startsWith("STONE") || n.contains("STONE_")) price = 120;
+            else price = 60;
+        } else if (category.equals("food")) price = 15;
+        else if (category.equals("brewing")) price = 100;
+        else if (category.equals("redstone")) price = 35;
+        else if (category.equals("farming")) price = 12;
+        else if (m.isBlock()) price = 8;
+        else price = 20;
+        return roundMoney(price);
+    }
+    private double roundMoney(double value) { return Math.max(0.25, Math.round(value * 100.0) / 100.0); }
     private synchronized double balance(UUID id, String name) throws SQLException {
         try (PreparedStatement q=db.prepareStatement("SELECT balance FROM accounts WHERE uuid=?")) { q.setString(1,id.toString()); try(ResultSet r=q.executeQuery()){ if(r.next()) return r.getDouble(1); } }
         double start=Math.max(0,getConfig().getDouble("settings.starting-balance",100));
@@ -93,7 +168,7 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
     private void openAdmin(Player p){Inventory inv=Bukkit.createInventory(null,27,color("&4AdvancedShop Admin"));inv.setItem(11,button(Material.WRITABLE_BOOK,"&eReload config",List.of("&7Reload config.yml"),"admin:reload"));inv.setItem(13,button(Material.GOLD_INGOT,"&6Recent transactions",List.of("&7View server history in console"),"admin:history"));inv.setItem(15,button(Material.CHEST,"&aShop preview",List.of(),"admin:shop"));inv.setItem(26,button(Material.BARRIER,"&cClose",List.of(),"close"));p.openInventory(inv);}
     @EventHandler public void onClick(InventoryClickEvent e){if(!(e.getWhoClicked() instanceof Player p))return;String title=ChatColor.stripColor(e.getView().getTitle());if(!title.contains("AdvancedShop"))return;e.setCancelled(true);if(e.getClickedInventory()!=e.getView().getTopInventory()||e.getCurrentItem()==null)return;ItemMeta meta=e.getCurrentItem().getItemMeta();if(meta==null)return;String action=meta.getPersistentDataContainer().get(actionKey,PersistentDataType.STRING);if(action==null)return;
         if(action.equals("close")){p.closeInventory();return;}if(action.equals("mode")){if(!sellMode.add(p.getUniqueId()))sellMode.remove(p.getUniqueId());openShop(p,categoryView.getOrDefault(p.getUniqueId(),""),searchView.get(p.getUniqueId()));return;}if(action.startsWith("cat:")){pageView.put(p.getUniqueId(),0);openShop(p,action.substring(4),null);return;}if(action.equals("back")){pageView.put(p.getUniqueId(),0);openShop(p,"",null);return;}if(action.startsWith("page:")){pageView.merge(p.getUniqueId(),Integer.parseInt(action.substring(5)),(old,delta)->Math.max(0,old+delta));openShop(p,categoryView.getOrDefault(p.getUniqueId(),""),searchView.get(p.getUniqueId()));return;}if(action.equals("balance")){p.sendMessage(color("&aBalance: &f"+symbol()+money(safeBalance(p))));sound(p,true);return;}if(action.equals("search")){p.closeInventory();p.sendMessage(color("&eSearch with &f/shop search <text>"));return;}
-        if(action.startsWith("admin:")){if(!p.hasPermission("advancedshop.admin")){msg(p,"no-permission");return;}String a=action.substring(6);if(a.equals("reload")){reloadConfig();p.sendMessage(color("&aConfig reloaded."));}else if(a.equals("shop"))openShop(p,"",null);else if(a.equals("history")){p.sendMessage(color("&eUse /eco history [player] in console."));}return;}
+        if(action.startsWith("admin:")){if(!p.hasPermission("advancedshop.admin")){msg(p,"no-permission");return;}String a=action.substring(6);if(a.equals("reload")){reloadConfig();generateMaterialDefaults();p.sendMessage(color("&aConfig reloaded."));}else if(a.equals("shop"))openShop(p,"",null);else if(a.equals("history")){p.sendMessage(color("&eUse /eco history [player] in console."));}return;}
         if(!action.startsWith("item:"))return;String id=action.substring(5),base="items."+id; if(!getConfig().contains(base))return;
         boolean sell=e.isShiftClick()||sellMode.contains(p.getUniqueId());Material type=mat(getConfig().getString(base+".material"),Material.AIR);double price=getConfig().getDouble(base+(sell?".sell":".buy"),-1);int amount=Math.max(1,Math.min(64,getConfig().getInt(base+".amount",1)));if(price<0){p.sendMessage(color("&cThis trade is disabled."));sound(p,false);return;}
         if(sell){int have=0;for(ItemStack it:p.getInventory().getStorageContents())if(it!=null&&it.getType()==type&&!it.hasItemMeta())have+=it.getAmount();int count=Math.min(amount,have);if(count==0){p.sendMessage(color("&cYou do not have a sellable item."));sound(p,false);return;}double total=price*((double)count/amount);if(!transact(p,total,"SELL",id+" x"+count)){p.sendMessage(color("&cSale failed or clicked too quickly."));sound(p,false);return;}removeItems(p,type,count);p.sendMessage(color("&aSold "+count+" "+type+" for "+symbol()+money(total)));sound(p,true);
