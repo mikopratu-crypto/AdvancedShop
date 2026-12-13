@@ -4,6 +4,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -82,7 +83,7 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
         int slot=0;String q=search==null?"":search.toLowerCase(Locale.ROOT);List<String> matches=new ArrayList<>();
         for(String id:getConfig().getConfigurationSection("items").getKeys(false)){String base="items."+id, matName=getConfig().getString(base+".material","");String cat=getConfig().getString(base+".category",""); if(category!=null&&!category.isBlank()&&!category.equals(cat))continue; if(!q.isBlank()&&!id.toLowerCase(Locale.ROOT).contains(q)&&!matName.toLowerCase(Locale.ROOT).contains(q)&&!ChatColor.stripColor(color(getConfig().getString(base+".name",id))).toLowerCase(Locale.ROOT).contains(q))continue;matches.add(id);}
         int page=Math.max(0,Math.min(pageView.getOrDefault(p.getUniqueId(),0),Math.max(0,(matches.size()-1)/45)));pageView.put(p.getUniqueId(),page);
-        for(String id:matches.stream().skip((long)page*45).limit(45).toList()){String base="items."+id;
+        for(String id:matches.stream().skip((long)page*45).limit(45).toList()){String base="items."+id, matName=getConfig().getString(base+".material","");
             Material m=mat(matName,Material.BARRIER);String title=getConfig().getString(base+".name","&f"+id);double buy=getConfig().getDouble(base+".buy",-1),sell=getConfig().getDouble(base+".sell",-1);int amount=Math.max(1,Math.min(64,getConfig().getInt(base+".amount",1)));
             inv.setItem(slot++,button(m,title,List.of("&aBuy: &f"+(buy<0?"Disabled":symbol()+money(buy)),"&cSell: &f"+(sell<0?"Disabled":symbol()+money(sell)),"&7Click to buy | Shift-click to sell"),"item:"+id)); }
         inv.setItem(45,button(Material.ARROW,"&eBack",List.of(),"back"));inv.setItem(47,button(sellMode.contains(p.getUniqueId())?Material.REDSTONE:Material.EMERALD,sellMode.contains(p.getUniqueId())?"&cMode: Sell":"&aMode: Buy",List.of("&7Tap to switch mode","&7Works with touch controls"),"mode"));inv.setItem(48,button(Material.ARROW,"&ePrevious page",List.of(),"page:-1"));inv.setItem(49,button(Material.PAPER,"&bSearch",List.of("&7Use: /shop search <text>"),"search"));inv.setItem(50,button(Material.ARROW,"&eNext page",List.of("&7Page "+(page+1)),"page:1"));inv.setItem(53,button(Material.BARRIER,"&cClose",List.of(),"close"));p.openInventory(inv);
@@ -106,7 +107,6 @@ public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
         if(cmd.equals("eco")){if(!sender.hasPermission("advancedshop.economy.admin")){msg(sender,"no-permission");return true;}if(a.length>0&&a[0].equalsIgnoreCase("history")){String uuid="%";if(a.length>1){OfflinePlayer op=Bukkit.getOfflinePlayer(a[1]);uuid=op.getUniqueId().toString();}history(sender,uuid);return true;}if(a.length!=3){sender.sendMessage(color("&e/eco <set|add|remove> <player> <amount>"));return true;}OfflinePlayer target=Bukkit.getOfflinePlayer(a[1]);double amount=parse(a[2]);if(!Double.isFinite(amount)||amount<0){msg(sender,"invalid-amount");return true;}try{double old=balance(target.getUniqueId(),target.getName()==null?a[1]:target.getName()),next=switch(a[0].toLowerCase(Locale.ROOT)){case "set"->amount;case "add"->old+amount;case "remove"->old-amount;default->Double.NaN;};if(!Double.isFinite(next)||next<0||next>getConfig().getDouble("settings.max-balance",1e9)){msg(sender,"invalid-amount");return true;}setBalance(target,next);record(target.getUniqueId(),target.getName()==null?a[1]:target.getName(),"ADMIN_"+a[0].toUpperCase(Locale.ROOT),amount,"by "+sender.getName());sender.sendMessage(color("&aBalance updated."));}catch(SQLException ex){msg(sender,"invalid-amount");}return true;}return false;
     }
     private double parse(String s){try{return Double.parseDouble(s);}catch(Exception e){return Double.NaN;}}
-    private void setBalance(Player p,double value)throws SQLException{setBalance(p.getUniqueId(),p.getName(),value);}
     private void setBalance(OfflinePlayer p,double value)throws SQLException{setBalance(p.getUniqueId(),p.getName()==null?p.getUniqueId().toString():p.getName(),value);}
     private void setBalance(UUID id,String name,double value)throws SQLException{try(PreparedStatement p=db.prepareStatement("INSERT INTO accounts(uuid,name,balance) VALUES(?,?,?) ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,balance=excluded.balance")){p.setString(1,id.toString());p.setString(2,name);p.setDouble(3,value);p.executeUpdate();}}
     private void record(Player p,String type,double amount,String detail)throws SQLException{record(p.getUniqueId(),p.getName(),type,amount,detail);}
