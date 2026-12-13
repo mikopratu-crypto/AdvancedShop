@@ -1,0 +1,22 @@
+name: AdvancedShop
+version: '26.3'
+main: th.advancedshop.AdvancedShopPlugin
+api-version: '26.3'
+author: AdvancedShop
+description: Chest GUI shop with a built-in SQLite economy.
+commands:
+  shop:
+    description: Open the shop or search for an item
+    usage: /shop [search <text>|admin|history]
+    aliases: [ร้านค้า]
+  money:
+    description: Check balance or transfer money
+    usage: /money [pay <player> <amount>]
+    aliases: [bal, balance]
+  eco:
+    description: Admin economy tools
+    usage: /eco <set|add|remove|history> ...
+permissions:
+  advancedshop.use: {default: true}
+  advancedshop.admin: {default: op}
+  advancedshop.economy.admin: {default: op}

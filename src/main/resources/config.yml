@@ -1,0 +1,22 @@
+settings:
+  currency-symbol: '$'
+  starting-balance: 100.0
+  max-balance: 1000000000.0
+  page-size: 45
+  transaction-cooldown-ms: 350
+  sounds: true
+categories:
+  blocks: {name: '&aBlocks', icon: GRASS_BLOCK}
+  ores: {name: '&bOres & Minerals', icon: DIAMOND}
+  tools: {name: '&eTools', icon: IRON_PICKAXE}
+  food: {name: '&6Food & Farming', icon: BREAD}
+items:
+  stone: {material: STONE, category: blocks, buy: 4.0, sell: 1.0, amount: 16, name: '&fStone x16'}
+  oak_log: {material: OAK_LOG, category: blocks, buy: 8.0, sell: 2.0, amount: 8, name: '&6Oak Log x8'}
+  glass: {material: GLASS, category: blocks, buy: 6.0, sell: 1.5, amount: 16, name: '&fGlass x16'}
+  iron_ingot: {material: IRON_INGOT, category: ores, buy: 18.0, sell: 5.0, amount: 4, name: '&fIron Ingot x4'}
+  gold_ingot: {material: GOLD_INGOT, category: ores, buy: 28.0, sell: 8.0, amount: 4, name: '&6Gold Ingot x4'}
+  diamond: {material: DIAMOND, category: ores, buy: 120.0, sell: 35.0, amount: 1, name: '&bDiamond'}
+  iron_pickaxe: {material: IRON_PICKAXE, category: tools, buy: 55.0, sell: 15.0, amount: 1, name: '&fIron Pickaxe'}
+  bread: {material: BREAD, category: food, buy: 5.0, sell: 1.0, amount: 4, name: '&eBread x4'}
+  carrot: {material: CARROT, category: food, buy: 3.0, sell: 0.75, amount: 8, name: '&6Carrot x8'}

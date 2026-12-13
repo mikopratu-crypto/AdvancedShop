@@ -1,0 +1,115 @@
+package th.advancedshop;
+
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Sound;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import java.io.File;
+import java.sql.*;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+public final class AdvancedShopPlugin extends JavaPlugin implements Listener {
+    private Connection db;
+    private NamespacedKey actionKey;
+    private final Map<UUID, Long> lastAction = new ConcurrentHashMap<>();
+    private final Map<UUID, String> categoryView = new HashMap<>();
+    private final Map<UUID, String> searchView = new HashMap<>();
+    private final Map<UUID, Integer> pageView = new HashMap<>();
+    private final Set<UUID> sellMode = ConcurrentHashMap.newKeySet();
+
+    @Override public void onEnable() {
+        saveDefaultConfig(); saveResource("messages.yml", false);
+        actionKey = new NamespacedKey(this, "action");
+        try { openDatabase(); } catch (Exception ex) { getLogger().severe("Could not open SQLite: " + ex.getMessage()); getServer().getPluginManager().disablePlugin(this); return; }
+        Bukkit.getPluginManager().registerEvents(this, this);
+        Objects.requireNonNull(getCommand("shop")).setExecutor(this);
+        Objects.requireNonNull(getCommand("money")).setExecutor(this);
+        Objects.requireNonNull(getCommand("eco")).setExecutor(this);
+        getLogger().info("AdvancedShop 26.3 enabled (Paper API 26.3.build.273-stable, Java 25).");
+    }
+    @Override public void onDisable() { try { if (db != null) db.close(); } catch (SQLException ignored) {} }
+    private void openDatabase() throws Exception {
+        File f = new File(getDataFolder(), "advancedshop.db"); getDataFolder().mkdirs();
+        db = DriverManager.getConnection("jdbc:sqlite:" + f.getAbsolutePath());
+        try (Statement s = db.createStatement()) {
+            s.executeUpdate("PRAGMA journal_mode=WAL");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS accounts(uuid TEXT PRIMARY KEY,name TEXT NOT NULL,balance REAL NOT NULL CHECK(balance>=0))");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER NOT NULL,player_uuid TEXT NOT NULL,player_name TEXT NOT NULL,type TEXT NOT NULL,amount REAL NOT NULL,detail TEXT NOT NULL)");
+        }
+    }
+    private synchronized double balance(UUID id, String name) throws SQLException {
+        try (PreparedStatement q=db.prepareStatement("SELECT balance FROM accounts WHERE uuid=?")) { q.setString(1,id.toString()); try(ResultSet r=q.executeQuery()){ if(r.next()) return r.getDouble(1); } }
+        double start=Math.max(0,getConfig().getDouble("settings.starting-balance",100));
+        try(PreparedStatement p=db.prepareStatement("INSERT OR IGNORE INTO accounts(uuid,name,balance) VALUES(?,?,?)")){p.setString(1,id.toString());p.setString(2,name);p.setDouble(3,start);p.executeUpdate();}
+        return start;
+    }
+    private synchronized boolean transact(Player p, double delta, String type, String detail) {
+        if (!Double.isFinite(delta) || delta == 0) return false;
+        long now=System.currentTimeMillis(), cooldown=getConfig().getLong("settings.transaction-cooldown-ms",350);
+        Long previous=lastAction.get(p.getUniqueId()); if(previous!=null && now-previous<cooldown) return false;
+        try {
+            db.setAutoCommit(false); double old=balance(p.getUniqueId(),p.getName()), max=getConfig().getDouble("settings.max-balance",1_000_000_000d), next=old+delta;
+            if(next<0 || next>max || !Double.isFinite(next)){db.rollback();return false;}
+            try(PreparedStatement u=db.prepareStatement("UPDATE accounts SET balance=?,name=? WHERE uuid=?")){u.setDouble(1,next);u.setString(2,p.getName());u.setString(3,p.getUniqueId().toString());u.executeUpdate();}
+            try(PreparedStatement h=db.prepareStatement("INSERT INTO transactions(ts,player_uuid,player_name,type,amount,detail) VALUES(?,?,?,?,?,?)")){h.setLong(1,now);h.setString(2,p.getUniqueId().toString());h.setString(3,p.getName());h.setString(4,type);h.setDouble(5,Math.abs(delta));h.setString(6,detail);h.executeUpdate();}
+            db.commit(); lastAction.put(p.getUniqueId(),now); return true;
+        } catch(SQLException e){try{db.rollback();}catch(SQLException ignored){} getLogger().warning("Transaction failed: "+e.getMessage());return false;}
+        finally {try{db.setAutoCommit(true);}catch(SQLException ignored){}}
+    }
+    private String money(double d){return String.format(Locale.US,"%,.2f",d);}
+    private String symbol(){return getConfig().getString("settings.currency-symbol","$");}
+    private String color(String s){return ChatColor.translateAlternateColorCodes('&',s==null?"":s);}
+    private void msg(CommandSender s,String key){s.sendMessage(color(getConfig().getString("messages."+key,"&c"+key)));}
+    private void sound(Player p, boolean ok){if(getConfig().getBoolean("settings.sounds",true))p.playSound(p.getLocation(),ok?Sound.ENTITY_EXPERIENCE_ORB_PICKUP:Sound.BLOCK_NOTE_BLOCK_BASS,0.7f,ok?1.4f:0.7f);}
+    private ItemStack button(Material m,String name,List<String> lore,String action){ItemStack i=new ItemStack(m);ItemMeta meta=i.getItemMeta();meta.setDisplayName(color(name));meta.setLore(lore.stream().map(this::color).toList());meta.getPersistentDataContainer().set(actionKey,PersistentDataType.STRING,action);i.setItemMeta(meta);return i;}
+    private void openShop(Player p,String category,String search){categoryView.put(p.getUniqueId(),category==null?"":category); if(search!=null)searchView.put(p.getUniqueId(),search); else searchView.remove(p.getUniqueId());
+        Inventory inv=Bukkit.createInventory(null,54,color("&2AdvancedShop &8| &7"+(search!=null?"Search: "+search:category==null||category.isBlank()?"Categories":category)));
+        if(search==null&& (category==null||category.isBlank())) {int slot=0;for(String c:getConfig().getConfigurationSection("categories").getKeys(false)){String base="categories."+c;Material m=mat(getConfig().getString(base+".icon"),Material.CHEST);inv.setItem(slot++,button(m,getConfig().getString(base+".name",c),List.of("&7Browse category"),"cat:"+c));} inv.setItem(49,button(Material.EMERALD,"&aBalance",List.of("&7"+symbol()+money(safeBalance(p))),"balance"));inv.setItem(53,button(Material.BARRIER,"&cClose",List.of(),"close"));p.openInventory(inv);return;}
+        int slot=0;String q=search==null?"":search.toLowerCase(Locale.ROOT);List<String> matches=new ArrayList<>();
+        for(String id:getConfig().getConfigurationSection("items").getKeys(false)){String base="items."+id, matName=getConfig().getString(base+".material","");String cat=getConfig().getString(base+".category",""); if(category!=null&&!category.isBlank()&&!category.equals(cat))continue; if(!q.isBlank()&&!id.toLowerCase(Locale.ROOT).contains(q)&&!matName.toLowerCase(Locale.ROOT).contains(q)&&!ChatColor.stripColor(color(getConfig().getString(base+".name",id))).toLowerCase(Locale.ROOT).contains(q))continue;matches.add(id);}
+        int page=Math.max(0,Math.min(pageView.getOrDefault(p.getUniqueId(),0),Math.max(0,(matches.size()-1)/45)));pageView.put(p.getUniqueId(),page);
+        for(String id:matches.stream().skip((long)page*45).limit(45).toList()){String base="items."+id;
+            Material m=mat(matName,Material.BARRIER);String title=getConfig().getString(base+".name","&f"+id);double buy=getConfig().getDouble(base+".buy",-1),sell=getConfig().getDouble(base+".sell",-1);int amount=Math.max(1,Math.min(64,getConfig().getInt(base+".amount",1)));
+            inv.setItem(slot++,button(m,title,List.of("&aBuy: &f"+(buy<0?"Disabled":symbol()+money(buy)),"&cSell: &f"+(sell<0?"Disabled":symbol()+money(sell)),"&7Click to buy | Shift-click to sell"),"item:"+id)); }
+        inv.setItem(45,button(Material.ARROW,"&eBack",List.of(),"back"));inv.setItem(47,button(sellMode.contains(p.getUniqueId())?Material.REDSTONE:Material.EMERALD,sellMode.contains(p.getUniqueId())?"&cMode: Sell":"&aMode: Buy",List.of("&7Tap to switch mode","&7Works with touch controls"),"mode"));inv.setItem(48,button(Material.ARROW,"&ePrevious page",List.of(),"page:-1"));inv.setItem(49,button(Material.PAPER,"&bSearch",List.of("&7Use: /shop search <text>"),"search"));inv.setItem(50,button(Material.ARROW,"&eNext page",List.of("&7Page "+(page+1)),"page:1"));inv.setItem(53,button(Material.BARRIER,"&cClose",List.of(),"close"));p.openInventory(inv);
+    }
+    private double safeBalance(Player p){try{return balance(p.getUniqueId(),p.getName());}catch(SQLException e){return 0;}}
+    private Material mat(String name,Material fallback){Material m=Material.matchMaterial(name==null?"":name);return m==null?fallback:m;}
+    private void openAdmin(Player p){Inventory inv=Bukkit.createInventory(null,27,color("&4AdvancedShop Admin"));inv.setItem(11,button(Material.WRITABLE_BOOK,"&eReload config",List.of("&7Reload config.yml"),"admin:reload"));inv.setItem(13,button(Material.GOLD_INGOT,"&6Recent transactions",List.of("&7View server history in console"),"admin:history"));inv.setItem(15,button(Material.CHEST,"&aShop preview",List.of(),"admin:shop"));inv.setItem(26,button(Material.BARRIER,"&cClose",List.of(),"close"));p.openInventory(inv);}
+    @EventHandler public void onClick(InventoryClickEvent e){if(!(e.getWhoClicked() instanceof Player p))return;String title=ChatColor.stripColor(e.getView().getTitle());if(!title.contains("AdvancedShop"))return;e.setCancelled(true);if(e.getClickedInventory()!=e.getView().getTopInventory()||e.getCurrentItem()==null)return;ItemMeta meta=e.getCurrentItem().getItemMeta();if(meta==null)return;String action=meta.getPersistentDataContainer().get(actionKey,PersistentDataType.STRING);if(action==null)return;
+        if(action.equals("close")){p.closeInventory();return;}if(action.equals("mode")){if(!sellMode.add(p.getUniqueId()))sellMode.remove(p.getUniqueId());openShop(p,categoryView.getOrDefault(p.getUniqueId(),""),searchView.get(p.getUniqueId()));return;}if(action.startsWith("cat:")){pageView.put(p.getUniqueId(),0);openShop(p,action.substring(4),null);return;}if(action.equals("back")){pageView.put(p.getUniqueId(),0);openShop(p,"",null);return;}if(action.startsWith("page:")){pageView.merge(p.getUniqueId(),Integer.parseInt(action.substring(5)),(old,delta)->Math.max(0,old+delta));openShop(p,categoryView.getOrDefault(p.getUniqueId(),""),searchView.get(p.getUniqueId()));return;}if(action.equals("balance")){p.sendMessage(color("&aBalance: &f"+symbol()+money(safeBalance(p))));sound(p,true);return;}if(action.equals("search")){p.closeInventory();p.sendMessage(color("&eSearch with &f/shop search <text>"));return;}
+        if(action.startsWith("admin:")){if(!p.hasPermission("advancedshop.admin")){msg(p,"no-permission");return;}String a=action.substring(6);if(a.equals("reload")){reloadConfig();p.sendMessage(color("&aConfig reloaded."));}else if(a.equals("shop"))openShop(p,"",null);else if(a.equals("history")){p.sendMessage(color("&eUse /eco history [player] in console."));}return;}
+        if(!action.startsWith("item:"))return;String id=action.substring(5),base="items."+id; if(!getConfig().contains(base))return;
+        boolean sell=e.isShiftClick()||sellMode.contains(p.getUniqueId());Material type=mat(getConfig().getString(base+".material"),Material.AIR);double price=getConfig().getDouble(base+(sell?".sell":".buy"),-1);int amount=Math.max(1,Math.min(64,getConfig().getInt(base+".amount",1)));if(price<0){p.sendMessage(color("&cThis trade is disabled."));sound(p,false);return;}
+        if(sell){int have=0;for(ItemStack it:p.getInventory().getStorageContents())if(it!=null&&it.getType()==type&&!it.hasItemMeta())have+=it.getAmount();int count=Math.min(amount,have);if(count==0){p.sendMessage(color("&cYou do not have a sellable item."));sound(p,false);return;}double total=price*((double)count/amount);if(!transact(p,total,"SELL",id+" x"+count)){p.sendMessage(color("&cSale failed or clicked too quickly."));sound(p,false);return;}removeItems(p,type,count);p.sendMessage(color("&aSold "+count+" "+type+" for "+symbol()+money(total)));sound(p,true);
+        }else{double total=price;ItemStack reward=new ItemStack(type,amount);if(p.getInventory().firstEmpty()==-1&&!p.getInventory().contains(type)){p.sendMessage(color("&cInventory is full."));sound(p,false);return;}if(!transact(p,-total,"BUY",id+" x"+amount)){p.sendMessage(color("&cInsufficient funds or clicked too quickly."));sound(p,false);return;}Map<Integer,ItemStack> overflow=p.getInventory().addItem(reward);overflow.values().forEach(it->p.getWorld().dropItemNaturally(p.getLocation(),it));p.sendMessage(color("&aPurchased "+amount+" "+type+" for "+symbol()+money(total)));sound(p,true);} }
+    @EventHandler public void onDrag(InventoryDragEvent e){if(ChatColor.stripColor(e.getView().getTitle()).contains("AdvancedShop"))e.setCancelled(true);}
+    private void removeItems(Player p,Material type,int count){for(int n=0;n<p.getInventory().getStorageContents().length;n++){ItemStack it=p.getInventory().getItem(n);if(it==null||it.getType()!=type||it.hasItemMeta())continue;int take=Math.min(count,it.getAmount());it.setAmount(it.getAmount()-take);count-=take;if(it.getAmount()<=0)p.getInventory().setItem(n,null);if(count==0)break;}}
+    @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] a){String cmd=command.getName().toLowerCase(Locale.ROOT);
+        if(cmd.equals("shop")){if(!(sender instanceof Player p)){msg(sender,"player-only");return true;}if(!p.hasPermission("advancedshop.use")){msg(p,"no-permission");return true;}if(a.length==0){openShop(p,"",null);return true;}if(a[0].equalsIgnoreCase("admin")){if(!p.hasPermission("advancedshop.admin")){msg(p,"no-permission");return true;}openAdmin(p);return true;}if(a[0].equalsIgnoreCase("search")){if(a.length<2){msg(p,"usage");return true;}pageView.put(p.getUniqueId(),0);openShop(p,"",String.join(" ",Arrays.copyOfRange(a,1,a.length)));return true;}if(a[0].equalsIgnoreCase("history")){history(sender,p.getUniqueId().toString());return true;}openShop(p,a[0],null);return true;}
+        if(cmd.equals("money")){if(!(sender instanceof Player p)){msg(sender,"player-only");return true;}if(a.length==0){p.sendMessage(color("&aBalance: &f"+symbol()+money(safeBalance(p))));return true;}if(a.length==3&&a[0].equalsIgnoreCase("pay")){Player target=Bukkit.getPlayerExact(a[1]);double amount=parse(a[2]);if(target==null||target.equals(p)||amount<=0||!Double.isFinite(amount)){msg(p,"invalid-amount");return true;} // paired transfer is atomic in one database transaction
+            try{db.setAutoCommit(false);double from=balance(p.getUniqueId(),p.getName()),to=balance(target.getUniqueId(),target.getName()),max=getConfig().getDouble("settings.max-balance",1e9);if(from<amount||to+amount>max){db.rollback();msg(p,"not-enough");return true;}setBalance(p,from-amount);setBalance(target,to+amount);record(p,"PAY",amount,"to "+target.getName());record(target,"RECEIVE",amount,"from "+p.getName());db.commit();p.sendMessage(color("&aPaid "+target.getName()+" "+symbol()+money(amount)));target.sendMessage(color("&aReceived "+symbol()+money(amount)+" from "+p.getName()));}catch(SQLException ex){try{db.rollback();}catch(SQLException ignored){}msg(p,"invalid-amount");}finally{try{db.setAutoCommit(true);}catch(SQLException ignored){}}return true;}msg(p,"usage");return true;}
+        if(cmd.equals("eco")){if(!sender.hasPermission("advancedshop.economy.admin")){msg(sender,"no-permission");return true;}if(a.length>0&&a[0].equalsIgnoreCase("history")){String uuid="%";if(a.length>1){OfflinePlayer op=Bukkit.getOfflinePlayer(a[1]);uuid=op.getUniqueId().toString();}history(sender,uuid);return true;}if(a.length!=3){sender.sendMessage(color("&e/eco <set|add|remove> <player> <amount>"));return true;}OfflinePlayer target=Bukkit.getOfflinePlayer(a[1]);double amount=parse(a[2]);if(!Double.isFinite(amount)||amount<0){msg(sender,"invalid-amount");return true;}try{double old=balance(target.getUniqueId(),target.getName()==null?a[1]:target.getName()),next=switch(a[0].toLowerCase(Locale.ROOT)){case "set"->amount;case "add"->old+amount;case "remove"->old-amount;default->Double.NaN;};if(!Double.isFinite(next)||next<0||next>getConfig().getDouble("settings.max-balance",1e9)){msg(sender,"invalid-amount");return true;}setBalance(target,next);record(target.getUniqueId(),target.getName()==null?a[1]:target.getName(),"ADMIN_"+a[0].toUpperCase(Locale.ROOT),amount,"by "+sender.getName());sender.sendMessage(color("&aBalance updated."));}catch(SQLException ex){msg(sender,"invalid-amount");}return true;}return false;
+    }
+    private double parse(String s){try{return Double.parseDouble(s);}catch(Exception e){return Double.NaN;}}
+    private void setBalance(Player p,double value)throws SQLException{setBalance(p.getUniqueId(),p.getName(),value);}
+    private void setBalance(OfflinePlayer p,double value)throws SQLException{setBalance(p.getUniqueId(),p.getName()==null?p.getUniqueId().toString():p.getName(),value);}
+    private void setBalance(UUID id,String name,double value)throws SQLException{try(PreparedStatement p=db.prepareStatement("INSERT INTO accounts(uuid,name,balance) VALUES(?,?,?) ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,balance=excluded.balance")){p.setString(1,id.toString());p.setString(2,name);p.setDouble(3,value);p.executeUpdate();}}
+    private void record(Player p,String type,double amount,String detail)throws SQLException{record(p.getUniqueId(),p.getName(),type,amount,detail);}
+    private void record(UUID id,String name,String type,double amount,String detail)throws SQLException{try(PreparedStatement p=db.prepareStatement("INSERT INTO transactions(ts,player_uuid,player_name,type,amount,detail) VALUES(?,?,?,?,?,?)")){p.setLong(1,System.currentTimeMillis());p.setString(2,id.toString());p.setString(3,name);p.setString(4,type);p.setDouble(5,amount);p.setString(6,detail);p.executeUpdate();}}
+    private void history(CommandSender sender,String uuid){try(PreparedStatement p=db.prepareStatement("SELECT ts,player_name,type,amount,detail FROM transactions WHERE player_uuid LIKE ? ORDER BY id DESC LIMIT 10")){p.setString(1,uuid);try(ResultSet r=p.executeQuery()){sender.sendMessage(color("&6--- Recent transactions ---"));while(r.next())sender.sendMessage(color("&7"+new java.util.Date(r.getLong(1))+" &f"+r.getString(2)+" &e"+r.getString(3)+" "+symbol()+money(r.getDouble(4))+" &8"+r.getString(5)));}}catch(SQLException ex){sender.sendMessage(color("&cHistory unavailable."));}}
+}
